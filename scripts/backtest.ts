@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { prisma } from "@/lib/db";
 import { selectComparables } from "@/lib/valuation/comparables";
-import { computeReferencePrice } from "@/lib/valuation/pricing";
+import { computeReferencePrice, cibleSimilarite, OPTIONS_PAR_DEFAUT, type FiltreExtremes, type MesureDispersion } from "@/lib/valuation/pricing";
 import { VALUATION_METHODOLOGY } from "@/lib/valuation/valuate";
 import { mesurerParSegment, type Mesures, type ResultatBacktest } from "@/lib/valuation/backtest-metrics";
 
@@ -14,6 +14,8 @@ import { mesurerParSegment, type Mesures, type ResultatBacktest } from "@/lib/va
 //
 // Usage : npm run backtest -- [--departement 77] [--propertyType APPARTEMENT]
 //   [--limit 500] [--seed estima] [--from 2025-01-01] [--to 2026-01-01] [--baseline]
+//   [--filtre aucun|iqr|p5p95] [--dispersion ecart-type|mad]
+//   [--penalitePiece 0..1] [--exposantTerrain 0..]   (variantes à comparer)
 //
 // Les ventes DVF ne décrivent ni l'étage, ni l'extérieur, ni l'état : les
 // ajustements (adjustments.ts) valent donc 1 ici ; le backtest mesure la
@@ -33,6 +35,12 @@ function lireArgs() {
     from: new Date(valeur("from") ?? "2025-01-01"),
     to: new Date(valeur("to") ?? "2026-01-01"),
     baseline: args.includes("--baseline"),
+    options: {
+      filtre: (valeur("filtre") ?? OPTIONS_PAR_DEFAUT.filtre) as FiltreExtremes,
+      dispersion: (valeur("dispersion") ?? OPTIONS_PAR_DEFAUT.dispersion) as MesureDispersion,
+      penalitePiece: Number(valeur("penalitePiece") ?? OPTIONS_PAR_DEFAUT.penalitePiece),
+      exposantTerrain: Number(valeur("exposantTerrain") ?? OPTIONS_PAR_DEFAUT.exposantTerrain),
+    },
   };
 }
 
@@ -45,11 +53,13 @@ type Vente = {
   transactionDate: Date;
   latitude: number;
   longitude: number;
+  rooms: number | null;
+  landSurface: number | null;
 };
 
 async function tirerEchantillon(p: ReturnType<typeof lireArgs>): Promise<Vente[]> {
   return prisma.$queryRaw<Vente[]>`
-    SELECT id, "inseeCode", "propertyType"::text AS "propertyType", surface, price, "transactionDate", latitude, longitude
+    SELECT id, "inseeCode", "propertyType"::text AS "propertyType", surface, price, "transactionDate", latitude, longitude, rooms, "landSurface"
     FROM "DvfTransactionCache"
     WHERE (${p.departement}::text IS NULL OR "inseeCode" LIKE ${p.departement} || '%')
       AND (${p.propertyType}::text IS NULL OR "propertyType"::text = ${p.propertyType})
@@ -58,7 +68,7 @@ async function tirerEchantillon(p: ReturnType<typeof lireArgs>): Promise<Vente[]
     LIMIT ${p.limit}`;
 }
 
-async function evaluer(v: Vente): Promise<ResultatBacktest> {
+async function evaluer(v: Vente, options: ReturnType<typeof lireArgs>["options"]): Promise<ResultatBacktest> {
   const comparables = await selectComparables({
     inseeCode: v.inseeCode,
     latitude: v.latitude,
@@ -68,7 +78,7 @@ async function evaluer(v: Vente): Promise<ResultatBacktest> {
     referenceDate: v.transactionDate,
     excludeId: v.id,
   });
-  const ref = computeReferencePrice(comparables);
+  const ref = computeReferencePrice(comparables, { ...options, cible: cibleSimilarite(v.propertyType, v.rooms, v.landSurface) });
   const prixM2Reel = v.price / v.surface;
   return {
     propertyType: v.propertyType,
@@ -82,14 +92,14 @@ async function evaluer(v: Vente): Promise<ResultatBacktest> {
 }
 
 // Quelques valorisations en parallèle : assez pour aller vite, peu pour la base.
-async function evaluerTout(ventes: Vente[], parallele = 6): Promise<ResultatBacktest[]> {
+async function evaluerTout(ventes: Vente[], options: ReturnType<typeof lireArgs>["options"], parallele = 6): Promise<ResultatBacktest[]> {
   const resultats: ResultatBacktest[] = new Array(ventes.length);
   let suivant = 0;
   await Promise.all(
     Array.from({ length: parallele }, async () => {
       while (suivant < ventes.length) {
         const i = suivant++;
-        resultats[i] = await evaluer(ventes[i]);
+        resultats[i] = await evaluer(ventes[i], options);
         if ((i + 1) % 100 === 0) process.stderr.write(`  ${i + 1}/${ventes.length}\n`);
       }
     })
@@ -108,6 +118,7 @@ function ligne(nom: string, m: Mesures) {
     biais: pct(m.biaisMedian),
     couverture: pct(m.couverture),
     echecs: pct(m.tauxEchec),
+    "corr. confiance": m.correlationConfianceErreur === null ? "—" : m.correlationConfianceErreur.toFixed(3),
   };
 }
 
@@ -118,7 +129,8 @@ async function main() {
   if (ventes.length === 0) throw new Error("Aucune vente ne correspond à ces paramètres.");
   console.error(`Backtest de ${ventes.length} ventes (${params.from.toISOString().slice(0, 10)} → ${params.to.toISOString().slice(0, 10)})…`);
 
-  const mesures = mesurerParSegment(await evaluerTout(ventes));
+  console.error(`Variante : ${JSON.stringify(params.options)}`);
+  const mesures = mesurerParSegment(await evaluerTout(ventes, params.options));
   const segments = [
     ligne("global", mesures.global),
     ...Object.entries(mesures.parType).map(([k, m]) => ligne(`type ${k}`, m)),

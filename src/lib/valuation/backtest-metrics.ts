@@ -21,6 +21,9 @@ export interface Mesures {
   mape: number | null; // erreur absolue relative moyenne
   biaisMedian: number | null; // erreur relative signée médiane (> 0 : surestimation)
   couverture: number | null; // part des prix réels dans la fourchette P25–P75
+  // Corrélation de rangs (Spearman) entre le score de confiance et l'erreur
+  // absolue : la plus négative possible (plus de confiance, moins d'erreur).
+  correlationConfianceErreur: number | null;
 }
 
 function mediane(valeurs: number[]): number | null {
@@ -28,6 +31,38 @@ function mediane(valeurs: number[]): number | null {
   const tries = [...valeurs].sort((a, b) => a - b);
   const milieu = Math.floor(tries.length / 2);
   return tries.length % 2 === 1 ? tries[milieu] : (tries[milieu - 1] + tries[milieu]) / 2;
+}
+
+// Rangs moyens (ex aequo : rang moyen du groupe), à partir de 1.
+function rangs(valeurs: number[]): number[] {
+  const ordre = valeurs.map((v, i) => ({ v, i })).sort((a, b) => a.v - b.v);
+  const resultat = new Array<number>(valeurs.length);
+  for (let debut = 0; debut < ordre.length; ) {
+    let fin = debut;
+    while (fin + 1 < ordre.length && ordre[fin + 1].v === ordre[debut].v) fin++;
+    for (let k = debut; k <= fin; k++) resultat[ordre[k].i] = (debut + fin) / 2 + 1;
+    debut = fin + 1;
+  }
+  return resultat;
+}
+
+// Corrélation de Spearman : corrélation de Pearson entre les rangs.
+export function correlationRangs(x: number[], y: number[]): number | null {
+  if (x.length < 2) return null;
+  const rx = rangs(x);
+  const ry = rangs(y);
+  const moyenne = (v: number[]) => v.reduce((s, a) => s + a, 0) / v.length;
+  const mx = moyenne(rx);
+  const my = moyenne(ry);
+  let cov = 0;
+  let vx = 0;
+  let vy = 0;
+  for (let i = 0; i < rx.length; i++) {
+    cov += (rx[i] - mx) * (ry[i] - my);
+    vx += (rx[i] - mx) ** 2;
+    vy += (ry[i] - my) ** 2;
+  }
+  return vx && vy ? cov / Math.sqrt(vx * vy) : null;
 }
 
 export function mesurer(resultats: ResultatBacktest[]): Mesures {
@@ -43,6 +78,10 @@ export function mesurer(resultats: ResultatBacktest[]): Mesures {
     mape: absolues.length ? absolues.reduce((s, e) => s + e, 0) / absolues.length : null,
     biaisMedian: mediane(erreurs),
     couverture: avecFourchette.length ? avecFourchette.filter((r) => r.dansFourchette).length / avecFourchette.length : null,
+    correlationConfianceErreur: correlationRangs(
+      reussis.map((r) => r.confiance),
+      absolues
+    ),
   };
 }
 

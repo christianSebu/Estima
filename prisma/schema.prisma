@@ -70,8 +70,15 @@ model DvfTransactionCache {
   transactionDate DateTime
   latitude        Float
   longitude       Float
+  // Phase 1.3 : pièces principales et terrain des maisons (m²), null si inconnus.
+  rooms           Int?
+  landSurface     Float?
 
   @@index([inseeCode, propertyType])
+  // Phase 1.4 : recherche par rayon. Position avant la date : 8 ms contre
+  // 26 ms dans l'ordre (type, date, lat, lon) et 35 ms sans index (EXPLAIN
+  // ANALYZE, appartements 40–60 m² autour de Chelles, 24 mois).
+  @@index([propertyType, latitude, longitude, transactionDate])
 }
 
 // Suivi des imports DVF par département (#17) : années chargées et

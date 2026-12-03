@@ -1,11 +1,13 @@
 import { prisma } from "@/lib/db";
 import { selectComparables } from "@/lib/valuation/comparables";
-import { computeReferencePrice } from "@/lib/valuation/pricing";
+import { computeReferencePrice, cibleSimilarite } from "@/lib/valuation/pricing";
 import { computeAdjustmentMultiplier } from "@/lib/valuation/adjustments";
 import { upsertProperty, type PropertyInput } from "@/lib/valuation/property";
 
 // Bump si l'algo change de façon significative (traçabilité, spec §3).
-export const VALUATION_METHODOLOGY = "v1";
+// v2 (phase 1) : données DVF nettoyées (mutations mixtes, planchers),
+// confiance robuste (MAD), pondération par nombre de pièces (appartements).
+export const VALUATION_METHODOLOGY = "v2";
 
 export class InsufficientDataError extends Error {}
 
@@ -23,8 +25,10 @@ export async function createValuation(input: PropertyInput) {
     surface: property.surface,
   });
 
-  const { pricePerSqm: referencePricePerSqm, confidenceScore, comparablesUsed } =
-    computeReferencePrice(comparables);
+  const { pricePerSqm: referencePricePerSqm, confidenceScore, comparablesUsed } = computeReferencePrice(comparables, {
+    // Le terrain du bien n'est pas transmis par l'API : seule la similarité en pièces s'applique.
+    cible: cibleSimilarite(property.propertyType, property.rooms, null),
+  });
 
   if (referencePricePerSqm === null) {
     throw new InsufficientDataError(

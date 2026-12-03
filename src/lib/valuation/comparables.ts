@@ -32,6 +32,8 @@ export interface Comparable {
   transactionDate: Date;
   distanceKm: number;
   recencyWeight: number;
+  rooms: number | null;
+  landSurface: number | null;
 }
 
 function monthsBetween(from: Date, to: Date): number {
@@ -83,6 +85,8 @@ interface DistancedRow {
   latitude: number;
   longitude: number;
   distanceKm: number;
+  rooms: number | null;
+  landSurface: number | null;
 }
 
 async function queryByRadius(
@@ -157,5 +161,7 @@ export async function selectComparables(input: ComparableSelectionInput): Promis
     transactionDate: row.transactionDate,
     distanceKm: row.distanceKm,
     recencyWeight: recencyWeight(row.transactionDate, referenceDate),
+    rooms: row.rooms,
+    landSurface: row.landSurface,
   }));
 }

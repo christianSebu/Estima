@@ -13,6 +13,9 @@ interface GeoDvfRow {
   id_parcelle: string;
   type_local: string;
   surface_reelle_bati: string;
+  nombre_pieces_principales: string;
+  code_nature_culture: string;
+  surface_terrain: string;
   longitude: string;
   latitude: string;
 }
@@ -27,6 +30,30 @@ export interface DvfTransaction {
   transactionDate: Date;
   latitude: number;
   longitude: number;
+  rooms: number | null; // nombre de pièces principales
+  landSurface: number | null; // terrain des maisons (m²), somme des parcelles de la mutation
+}
+
+// Planchers d'import (phase 1.2) : en dessous, la vente n'est pas un prix de
+// marché (vente symbolique, familiale, lot mal décrit).
+// Valeur provisoire, à calibrer au backtest : 10 000 € couvre les ventes
+// symboliques (596 ventes < 1 000 € dans le cache IDF 2023–2025).
+export const PRIX_MINIMUM = 10_000;
+// Surface minimale d'un logement décent (décret du 30 janvier 2002).
+export const SURFACE_MINIMUM = 9;
+
+const estLocalCommercial = (row: GeoDvfRow) => row.type_local.startsWith("Local industriel");
+const nombreOuNull = (valeur: string) => (Number(valeur) > 0 ? Number(valeur) : null);
+
+// Terrain d'une maison : parcelles distinctes de la mutation (une parcelle
+// bâtie est répétée une fois par local vendu) par nature de culture.
+function surfaceTerrain(group: GeoDvfRow[]): number | null {
+  const parcelles = new Map<string, number>();
+  for (const row of group) {
+    const terrain = nombreOuNull(row.surface_terrain);
+    if (terrain !== null) parcelles.set(`${row.id_parcelle}|${row.code_nature_culture}`, terrain);
+  }
+  return parcelles.size ? [...parcelles.values()].reduce((s, v) => s + v, 0) : null;
 }
 
 const geoDvfUrl = (department: string, year: number) => `${GEO_DVF_BASE_URL}/${year}/departements/${department}.csv.gz`;
@@ -83,6 +110,10 @@ function extractSection(idParcelle: string): string | null {
 // habitation (appartement ou maison) — évite de fausser le prix/m² avec des
 // mutations multi-biens (ex: achat groupé de plusieurs appartements) où
 // valeur_fonciere représente le total et pas le prix d'un lot individuel.
+// Écarte aussi (phase 1.1) les mutations qui comprennent un local commercial
+// ou industriel : le prix couvre alors le logement ET le local (6 % des
+// ventes retenues en Lozère 2024). Dépendances et parcelles nues restent
+// admises : elles accompagnent normalement un logement.
 export function parseDvfTransactions(csv: string): DvfTransaction[] {
   const rows = parse(csv, { columns: true, skip_empty_lines: true }) as GeoDvfRow[];
 
@@ -100,7 +131,7 @@ export function parseDvfTransactions(csv: string): DvfTransaction[] {
     const residential = group.filter(
       (row) => row.type_local === "Appartement" || row.type_local === "Maison"
     );
-    if (residential.length !== 1) continue;
+    if (residential.length !== 1 || group.some(estLocalCommercial)) continue;
 
     const row = residential[0];
     const surface = Number(row.surface_reelle_bati);
@@ -110,17 +141,22 @@ export function parseDvfTransactions(csv: string): DvfTransaction[] {
     if (!surface || !price || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
       continue;
     }
+    if (price < PRIX_MINIMUM || surface < SURFACE_MINIMUM) continue;
+    const maison = row.type_local === "Maison";
 
     transactions.push({
       inseeCode: row.code_commune,
       section: extractSection(row.id_parcelle),
-      propertyType: row.type_local === "Appartement" ? PropertyType.APPARTEMENT : PropertyType.MAISON,
+      propertyType: maison ? PropertyType.MAISON : PropertyType.APPARTEMENT,
       surface,
       price,
       pricePerSqm: price / surface,
       transactionDate: new Date(row.date_mutation),
       latitude,
       longitude,
+      rooms: nombreOuNull(row.nombre_pieces_principales),
+      // Le terrain d'un appartement est celui de la copropriété : sans sens ici.
+      landSurface: maison ? surfaceTerrain(group) : null,
     });
   }
 
