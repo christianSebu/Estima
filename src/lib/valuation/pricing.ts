@@ -15,18 +15,23 @@ export interface ReferencePriceResult {
   pricePerSqm: number | null;
   confidenceScore: number;
   comparablesUsed: number;
+  // Fourchette P25–P75 pondérée des prix/m² des comparables (mêmes poids que
+  // la médiane) — mesurée par le backtest, exposée par l'API en phase 5.
+  range: { p25: number; p75: number } | null;
 }
 
 // Poids plein jusqu'à 1km, dégressif linéairement jusqu'à un plancher de
 // 0.3 à 20km (borne haute de l'élargissement géographique de #4).
-function proximityWeight(distanceKm: number): number {
+export function proximityWeight(distanceKm: number): number {
   if (distanceKm <= PROXIMITY_FULL_WEIGHT_KM) return 1;
   const decay =
     (distanceKm - PROXIMITY_FULL_WEIGHT_KM) / (PROXIMITY_MAX_KM - PROXIMITY_FULL_WEIGHT_KM);
   return Math.max(PROXIMITY_FLOOR_WEIGHT, 1 - decay * (1 - PROXIMITY_FLOOR_WEIGHT));
 }
 
-function weightedMedian(values: { value: number; weight: number }[]): number | null {
+// Quantile pondéré : première valeur (triée) où le poids cumulé atteint q
+// du poids total. q = 0,5 donne exactement l'ancienne médiane pondérée.
+export function weightedQuantile(values: { value: number; weight: number }[], q: number): number | null {
   const totalWeight = values.reduce((sum, v) => sum + v.weight, 0);
   if (totalWeight <= 0) return null;
 
@@ -34,7 +39,7 @@ function weightedMedian(values: { value: number; weight: number }[]): number | n
   let cumulative = 0;
   for (const item of sorted) {
     cumulative += item.weight;
-    if (cumulative >= totalWeight / 2) return item.value;
+    if (cumulative >= totalWeight * q) return item.value;
   }
   return sorted[sorted.length - 1].value;
 }
@@ -77,9 +82,12 @@ export function computeReferencePrice(comparables: Comparable[]): ReferencePrice
     weight: c.recencyWeight * proximityWeight(c.distanceKm),
   }));
 
+  const p25 = weightedQuantile(weighted, 0.25);
+  const p75 = weightedQuantile(weighted, 0.75);
   return {
-    pricePerSqm: weightedMedian(weighted),
+    pricePerSqm: weightedQuantile(weighted, 0.5),
     confidenceScore: computeConfidenceScore(comparables),
     comparablesUsed: comparables.length,
+    range: p25 !== null && p75 !== null ? { p25, p75 } : null,
   };
 }

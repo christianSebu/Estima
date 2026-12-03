@@ -45,3 +45,7 @@ next-env.d.ts
 
 .vercel
 .env*
+
+# Résultats de backtest (phase 0) : seul le baseline est versionné.
+/backtests/*
+!/backtests/baseline.json

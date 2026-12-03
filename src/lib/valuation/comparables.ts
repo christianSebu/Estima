@@ -19,6 +19,8 @@ export interface ComparableSelectionInput {
   propertyType: PropertyType;
   surface: number;
   referenceDate?: Date;
+  // Backtest (phase 0) : vente testée, à écarter de ses propres comparables.
+  excludeId?: string;
 }
 
 export interface Comparable {
@@ -39,7 +41,7 @@ function monthsBetween(from: Date, to: Date): number {
 // Poids plein jusqu'à 12 mois, dégressif linéairement jusqu'à un plancher
 // de 0.3 à 24 mois (bornes de la spec §4, point 2 — valeurs à affiner lors
 // du calibrage sur des biens réels, ticket #12).
-function recencyWeight(transactionDate: Date, referenceDate: Date): number {
+export function recencyWeight(transactionDate: Date, referenceDate: Date): number {
   const monthsAgo = monthsBetween(transactionDate, referenceDate);
   if (monthsAgo <= RECENCY_THRESHOLD_MONTHS) return 1;
   const decay =
@@ -51,7 +53,7 @@ function toRad(deg: number): number {
   return (deg * Math.PI) / 180;
 }
 
-function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+export function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371;
   const dLat = toRad(lat2 - lat1);
   const dLon = toRad(lon2 - lon1);
@@ -86,16 +88,17 @@ interface DistancedRow {
 async function queryByRadius(
   input: ComparableSelectionInput,
   radiusKm: number,
-  cutoff: Date,
+  window: { gte: Date; lt: Date },
   minSurface: number,
   maxSurface: number
 ): Promise<DistancedRow[]> {
   const bbox = boundingBox(input.latitude, input.longitude, radiusKm);
   const rows = await prisma.dvfTransactionCache.findMany({
     where: {
+      id: input.excludeId ? { not: input.excludeId } : undefined,
       propertyType: input.propertyType,
       surface: { gte: minSurface, lte: maxSurface },
-      transactionDate: { gte: cutoff },
+      transactionDate: window,
       latitude: { gte: bbox.minLat, lte: bbox.maxLat },
       longitude: { gte: bbox.minLon, lte: bbox.maxLon },
     },
@@ -117,13 +120,18 @@ export async function selectComparables(input: ComparableSelectionInput): Promis
   cutoff.setMonth(cutoff.getMonth() - COMPARABLE_WINDOW_MONTHS);
   const minSurface = input.surface * (1 - SURFACE_TOLERANCE);
   const maxSurface = input.surface * (1 + SURFACE_TOLERANCE);
+  // Ventes antérieures à la date de référence uniquement : sans borne haute,
+  // un backtest « voyait » des ventes postérieures (fuite temporelle). Sans
+  // effet en production, où la référence est aujourd'hui.
+  const window = { gte: cutoff, lt: referenceDate };
 
   const sameCommune = await prisma.dvfTransactionCache.findMany({
     where: {
+      id: input.excludeId ? { not: input.excludeId } : undefined,
       inseeCode: input.inseeCode,
       propertyType: input.propertyType,
       surface: { gte: minSurface, lte: maxSurface },
-      transactionDate: { gte: cutoff },
+      transactionDate: window,
     },
   });
 
@@ -134,7 +142,7 @@ export async function selectComparables(input: ComparableSelectionInput): Promis
 
   if (rows.length < MIN_COMPARABLES) {
     for (const radiusKm of WIDEN_RADII_KM) {
-      const widened = await queryByRadius(input, radiusKm, cutoff, minSurface, maxSurface);
+      const widened = await queryByRadius(input, radiusKm, window, minSurface, maxSurface);
       if (widened.length > rows.length) rows = widened;
       if (rows.length >= MIN_COMPARABLES) break;
     }

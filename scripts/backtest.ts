@@ -1,0 +1,151 @@
+import "dotenv/config";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { execSync } from "node:child_process";
+import { prisma } from "@/lib/db";
+import { selectComparables } from "@/lib/valuation/comparables";
+import { computeReferencePrice } from "@/lib/valuation/pricing";
+import { VALUATION_METHODOLOGY } from "@/lib/valuation/valuate";
+import { mesurerParSegment, type Mesures, type ResultatBacktest } from "@/lib/valuation/backtest-metrics";
+
+// Backtest « leave-one-out » (phase 0 des specs d'amélioration) : chaque
+// vente tirée est valorisée comme si elle était inconnue — elle est exclue de
+// ses comparables, et seules les ventes ANTÉRIEURES à sa date sont utilisées
+// (pas de fuite temporelle). Échantillon reproductible : tri par md5(id + graine).
+//
+// Usage : npm run backtest -- [--departement 77] [--propertyType APPARTEMENT]
+//   [--limit 500] [--seed estima] [--from 2025-01-01] [--to 2026-01-01] [--baseline]
+//
+// Les ventes DVF ne décrivent ni l'étage, ni l'extérieur, ni l'état : les
+// ajustements (adjustments.ts) valent donc 1 ici ; le backtest mesure la
+// sélection des comparables et le prix de référence.
+
+function lireArgs() {
+  const args = process.argv.slice(2);
+  const valeur = (nom: string) => {
+    const i = args.indexOf(`--${nom}`);
+    return i >= 0 ? args[i + 1] : undefined;
+  };
+  return {
+    departement: valeur("departement") ?? null,
+    propertyType: valeur("propertyType") ?? null,
+    limit: Number(valeur("limit") ?? 500),
+    seed: valeur("seed") ?? "estima",
+    from: new Date(valeur("from") ?? "2025-01-01"),
+    to: new Date(valeur("to") ?? "2026-01-01"),
+    baseline: args.includes("--baseline"),
+  };
+}
+
+type Vente = {
+  id: string;
+  inseeCode: string;
+  propertyType: "APPARTEMENT" | "MAISON";
+  surface: number;
+  price: number;
+  transactionDate: Date;
+  latitude: number;
+  longitude: number;
+};
+
+async function tirerEchantillon(p: ReturnType<typeof lireArgs>): Promise<Vente[]> {
+  return prisma.$queryRaw<Vente[]>`
+    SELECT id, "inseeCode", "propertyType"::text AS "propertyType", surface, price, "transactionDate", latitude, longitude
+    FROM "DvfTransactionCache"
+    WHERE (${p.departement}::text IS NULL OR "inseeCode" LIKE ${p.departement} || '%')
+      AND (${p.propertyType}::text IS NULL OR "propertyType"::text = ${p.propertyType})
+      AND "transactionDate" >= ${p.from} AND "transactionDate" < ${p.to}
+    ORDER BY md5(id || ${p.seed})
+    LIMIT ${p.limit}`;
+}
+
+async function evaluer(v: Vente): Promise<ResultatBacktest> {
+  const comparables = await selectComparables({
+    inseeCode: v.inseeCode,
+    latitude: v.latitude,
+    longitude: v.longitude,
+    propertyType: v.propertyType,
+    surface: v.surface,
+    referenceDate: v.transactionDate,
+    excludeId: v.id,
+  });
+  const ref = computeReferencePrice(comparables);
+  const prixM2Reel = v.price / v.surface;
+  return {
+    propertyType: v.propertyType,
+    departement: v.inseeCode.slice(0, 2),
+    comparables: ref.comparablesUsed,
+    confiance: ref.confidenceScore,
+    estimation: ref.pricePerSqm === null ? null : ref.pricePerSqm * v.surface,
+    reel: v.price,
+    dansFourchette: ref.range ? prixM2Reel >= ref.range.p25 && prixM2Reel <= ref.range.p75 : null,
+  };
+}
+
+// Quelques valorisations en parallèle : assez pour aller vite, peu pour la base.
+async function evaluerTout(ventes: Vente[], parallele = 6): Promise<ResultatBacktest[]> {
+  const resultats: ResultatBacktest[] = new Array(ventes.length);
+  let suivant = 0;
+  await Promise.all(
+    Array.from({ length: parallele }, async () => {
+      while (suivant < ventes.length) {
+        const i = suivant++;
+        resultats[i] = await evaluer(ventes[i]);
+        if ((i + 1) % 100 === 0) process.stderr.write(`  ${i + 1}/${ventes.length}\n`);
+      }
+    })
+  );
+  return resultats;
+}
+
+const pct = (x: number | null) => (x === null ? "—" : `${(x * 100).toFixed(1)} %`);
+
+function ligne(nom: string, m: Mesures) {
+  return {
+    segment: nom,
+    n: m.echantillon,
+    MdAPE: pct(m.mdape),
+    MAPE: pct(m.mape),
+    biais: pct(m.biaisMedian),
+    couverture: pct(m.couverture),
+    echecs: pct(m.tauxEchec),
+  };
+}
+
+async function main() {
+  const params = lireArgs();
+  const debut = Date.now();
+  const ventes = await tirerEchantillon(params);
+  if (ventes.length === 0) throw new Error("Aucune vente ne correspond à ces paramètres.");
+  console.error(`Backtest de ${ventes.length} ventes (${params.from.toISOString().slice(0, 10)} → ${params.to.toISOString().slice(0, 10)})…`);
+
+  const mesures = mesurerParSegment(await evaluerTout(ventes));
+  const segments = [
+    ligne("global", mesures.global),
+    ...Object.entries(mesures.parType).map(([k, m]) => ligne(`type ${k}`, m)),
+    ...Object.entries(mesures.parDepartement).map(([k, m]) => ligne(`dép. ${k}`, m)),
+    ...Object.entries(mesures.parVolume).map(([k, m]) => ligne(`comparables ${k}`, m)),
+    ...Object.entries(mesures.parConfiance).map(([k, m]) => ligne(`confiance ${k}`, m)),
+  ];
+  console.table(segments);
+
+  const commit = execSync("git rev-parse --short HEAD").toString().trim();
+  const sortie = {
+    date: new Date().toISOString(),
+    commit,
+    methodologie: VALUATION_METHODOLOGY,
+    params: { ...params, from: params.from.toISOString().slice(0, 10), to: params.to.toISOString().slice(0, 10) },
+    dureeSecondes: Math.round((Date.now() - debut) / 1000),
+    mesures,
+  };
+  mkdirSync("backtests", { recursive: true });
+  const fichier = params.baseline ? "backtests/baseline.json" : `backtests/${sortie.date.replace(/[:.]/g, "-")}.json`;
+  writeFileSync(fichier, JSON.stringify(sortie, null, 2) + "\n");
+  console.error(`Résultat écrit dans ${fichier} (${sortie.dureeSecondes} s).`);
+  await prisma.$disconnect();
+}
+
+main().catch(async (error) => {
+  console.error(error);
+  await prisma.$disconnect();
+  process.exit(1);
+});
