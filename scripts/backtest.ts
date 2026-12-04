@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { selectComparables, SELECTION_PAR_DEFAUT, type StrategieSelection } from "@/lib/valuation/comparables";
 import { computeReferencePrice, cibleSimilarite, OPTIONS_PAR_DEFAUT, type FiltreExtremes, type MesureDispersion } from "@/lib/valuation/pricing";
 import { VALUATION_METHODOLOGY } from "@/lib/valuation/valuate";
+import { indicesPubliesAu, reindexer, REINDEXATION_PAR_DEFAUT } from "@/lib/market-index/reindexation";
 import { mesurerParSegment, type Mesures, type ResultatBacktest } from "@/lib/valuation/backtest-metrics";
 
 // Backtest « leave-one-out » (phase 0 des specs d'amélioration) : chaque
@@ -18,6 +19,7 @@ import { mesurerParSegment, type Mesures, type ResultatBacktest } from "@/lib/va
 //   [--penalitePiece 0..1] [--exposantTerrain 0..] [--exposantSurface 0..]
 //   [--bonusSection 1..] [--bonusCommune 1..] [--strategie commune|paliers]
 //   [--cible 15] [--priorite fenetre|rayon] [--paliers 0.3,0.6,1] [--fenetres 12,24]
+//   [--reindexation | --sans-reindexation]
 //
 // Les ventes DVF ne décrivent ni l'étage, ni l'extérieur, ni l'état : les
 // ajustements (adjustments.ts) valent donc 1 ici ; le backtest mesure la
@@ -37,6 +39,7 @@ function lireArgs() {
     from: new Date(valeur("from") ?? "2025-01-01"),
     to: new Date(valeur("to") ?? "2026-01-01"),
     baseline: args.includes("--baseline"),
+    reindexation: args.includes("--reindexation") || (REINDEXATION_PAR_DEFAUT && !args.includes("--sans-reindexation")),
     options: {
       filtre: (valeur("filtre") ?? OPTIONS_PAR_DEFAUT.filtre) as FiltreExtremes,
       dispersion: (valeur("dispersion") ?? OPTIONS_PAR_DEFAUT.dispersion) as MesureDispersion,
@@ -83,10 +86,10 @@ async function tirerEchantillon(p: ReturnType<typeof lireArgs>): Promise<Vente[]
     LIMIT ${p.limit}`;
 }
 
-type Reglages = Pick<ReturnType<typeof lireArgs>, "options" | "selection">;
+type Reglages = Pick<ReturnType<typeof lireArgs>, "options" | "selection" | "reindexation">;
 
-async function evaluer(v: Vente, { options, selection }: Reglages): Promise<ResultatBacktest> {
-  const { comparables } = await selectComparables({
+async function evaluer(v: Vente, { options, selection, reindexation }: Reglages): Promise<ResultatBacktest> {
+  const { comparables: bruts } = await selectComparables({
     inseeCode: v.inseeCode,
     latitude: v.latitude,
     longitude: v.longitude,
@@ -95,6 +98,13 @@ async function evaluer(v: Vente, { options, selection }: Reglages): Promise<Resu
     referenceDate: v.transactionDate,
     excludeId: v.id,
   }, selection);
+  const comparables = reindexation
+    ? reindexer(
+        bruts,
+        { inseeCode: v.inseeCode, propertyType: v.propertyType, referenceDate: v.transactionDate },
+        indicesPubliesAu(v.transactionDate)
+      ).comparables
+    : bruts;
   const ref = computeReferencePrice(comparables, { ...options, cible: cibleSimilarite(v) });
   const prixM2Reel = v.price / v.surface;
   return {
@@ -146,7 +156,7 @@ async function main() {
   if (ventes.length === 0) throw new Error("Aucune vente ne correspond à ces paramètres.");
   console.error(`Backtest de ${ventes.length} ventes (${params.from.toISOString().slice(0, 10)} → ${params.to.toISOString().slice(0, 10)})…`);
 
-  console.error(`Variante : ${JSON.stringify({ ...params.options, ...params.selection })}`);
+  console.error(`Variante : ${JSON.stringify({ ...params.options, ...params.selection, reindexation: params.reindexation })}`);
   const mesures = mesurerParSegment(await evaluerTout(ventes, params));
   const segments = [
     ligne("global", mesures.global),

@@ -213,6 +213,55 @@ cette phase) : le quota gratuit du projet Neon d'Estima a été dépassé le
 4 décembre 2026. À l'avenir : limiter les comparaisons à 1 000 ventes, ou
 lancer les backtests sur une copie locale de la base.
 
+## Phase 3 — Réindexation temporelle (4 décembre 2026)
+
+### Vérifié
+
+- Les six codes `idbank` de la spec sont exacts (titres lus sur la BDM INSEE) :
+  Ensemble 010567059 CVS / 010567058 brut, Appartements 010567057 / 010567056,
+  Maisons 010567061 / 010567060 — tous « France métropolitaine ».
+- Granularité réellement publiée : France métropolitaine, France hors Mayotte,
+  Province, Île-de-France, Paris (appartements seulement), chacun des sept
+  autres départements franciliens, et trois régions (Hauts-de-France,
+  Auvergne-Rhône-Alpes, PACA). Rien à la commune. Les séries par
+  agglomération (Lyon, Marseille, Lille) ne sont pas utilisées : il faudrait
+  la liste de leurs communes.
+- Seules les séries nationales existent en CVS : on prend partout les séries
+  **brutes**, pour que zone fine et zone large se comparent.
+
+### Choix
+
+- **Accès** : flux SDMX public de la BDM INSEE (`bdm.insee.fr/series/sdmx`),
+  sans jeton ni secret.
+- **Stockage** : `src/lib/market-index/indices.json` (29 séries, 2014-T1 →
+  2026-T3, 35 Ko) plutôt qu'une table `MarketIndex`. Écart à la spec 3.2 :
+  la base est hors quota, et un fichier versionné évite une requête par
+  estimation. `npm run import:indices` le régénère (idempotent) ; à relancer
+  chaque trimestre, puis committer et déployer.
+- **Application** : `prix × indice(trimestre de valorisation) / indice(trimestre
+  de vente)`, série de la zone la plus fine du bien, repli vers la zone plus
+  large, puis la France. Trimestre non publié : dernier connu. Vente
+  antérieure à la série : prix inchangé.
+- **Backtest sans fuite** : `indicesPubliesAu` ne garde que les trimestres
+  publiés à la date de la vente testée (délai de publication ≈ 5 mois).
+- **Trace** : série et trimestre ajoutés à `methodology`
+  (`v3+indice:010567014@2026-Q3`) quand la réindexation est active.
+
+### Résultat
+
+**Pas encore mesuré** (base Neon hors quota). Le flag
+`REINDEXATION_PAR_DEFAUT` reste à `false`. À faire à la réouverture :
+
+```
+npm run backtest -- --limit 1000
+npm run backtest -- --limit 1000 --reindexation
+```
+
+À surveiller : les séries départementales brutes bougent de ±1,5 % d'un
+trimestre à l'autre (Seine-et-Marne appartements : 110,6 → 108,3 entre
+2025-T3 et 2025-T4), du bruit que la réindexation peut ajouter aux ventes
+récentes.
+
 ## Suivi des phases
 
 | Date | Phase | MdAPE | Biais | Couverture | Note |
@@ -220,3 +269,4 @@ lancer les backtests sur une copie locale de la base.
 | 03/12/2026 | 0 — baseline | 13,8 % | +0,7 % | 50,2 % | Référence |
 | 03/12/2026 | 1 — données DVF | 13,1 % | +0,6 % | 50,6 % | Nettoyage import, confiance MAD, pièces ; corrélation confiance–erreur −0,191 |
 | 04/12/2026 | 2 — comparables | 12,0 % | — | 50,0 % | Paliers (cible 20, fenêtre d'abord), section cadastrale ×3 ; corrélation −0,169 |
+| 04/12/2026 | 3 — réindexation | à mesurer | — | — | Indices Notaires-INSEE, désactivée par défaut en attendant le backtest |
