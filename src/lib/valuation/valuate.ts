@@ -3,11 +3,14 @@ import { selectComparables } from "@/lib/valuation/comparables";
 import { computeReferencePrice, cibleSimilarite } from "@/lib/valuation/pricing";
 import { computeAdjustmentMultiplier } from "@/lib/valuation/adjustments";
 import { upsertProperty, type PropertyInput } from "@/lib/valuation/property";
+import { sectionCadastrale } from "@/lib/geocoding/cadastre";
 
 // Bump si l'algo change de façon significative (traçabilité, spec §3).
 // v2 (phase 1) : données DVF nettoyées (mutations mixtes, planchers),
 // confiance robuste (MAD), pondération par nombre de pièces (appartements).
-export const VALUATION_METHODOLOGY = "v2";
+// v3 (phase 2) : sélection par paliers de rayon et de fenêtre, même section
+// cadastrale surpondérée.
+export const VALUATION_METHODOLOGY = "v3";
 
 export class InsufficientDataError extends Error {}
 
@@ -17,17 +20,28 @@ export class InsufficientDataError extends Error {}
 export async function createValuation(input: PropertyInput) {
   const property = await upsertProperty(input);
 
-  const comparables = await selectComparables({
-    inseeCode: property.inseeCode,
-    latitude: property.latitude,
-    longitude: property.longitude,
-    propertyType: property.propertyType,
-    surface: property.surface,
-  });
+  // Comparables et section cadastrale du bien en parallèle (la section ne
+  // sert qu'à pondérer, phase 2.3).
+  const [{ comparables }, section] = await Promise.all([
+    selectComparables({
+      inseeCode: property.inseeCode,
+      latitude: property.latitude,
+      longitude: property.longitude,
+      propertyType: property.propertyType,
+      surface: property.surface,
+    }),
+    sectionCadastrale(property.latitude, property.longitude),
+  ]);
 
   const { pricePerSqm: referencePricePerSqm, confidenceScore, comparablesUsed } = computeReferencePrice(comparables, {
     // Le terrain du bien n'est pas transmis par l'API : seule la similarité en pièces s'applique.
-    cible: cibleSimilarite(property.propertyType, property.rooms, null),
+    cible: cibleSimilarite({
+      propertyType: property.propertyType,
+      rooms: property.rooms,
+      surface: property.surface,
+      section,
+      inseeCode: property.inseeCode,
+    }),
   });
 
   if (referencePricePerSqm === null) {

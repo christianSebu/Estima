@@ -14,6 +14,7 @@ const vente = (pricePerSqm: number, opts: Partial<Comparable> = {}): Comparable 
   recencyWeight: 1,
   rooms: null,
   landSurface: null,
+  section: null,
   ...opts,
 });
 
@@ -124,4 +125,21 @@ test("1.3 : la médiane penche vers les comparables du même nombre de pièces",
   const ventes = [vente(3000, { id: "a", rooms: 2 }), vente(3100, { id: "b", rooms: 2 }), vente(5000, { id: "c", rooms: 4 }), vente(5100, { id: "d", rooms: 4 }), vente(5200, { id: "e", rooms: 4 })];
   assert.equal(computeReferencePrice(ventes, { penalitePiece: 1 }).pricePerSqm, 5000);
   assert.equal(computeReferencePrice(ventes, { penalitePiece: 0.3, cible: { rooms: 2 } }).pricePerSqm, 3100);
+});
+
+test("2.3 similarité de surface : rapport des surfaces à la puissance choisie", () => {
+  const c = vente(4000, { surface: 40 });
+  const regl = { exposantSurface: 1 };
+  assert.equal(poidsSimilarite(c, { surface: 80 }, 1, 0, regl), 0.5);
+  assert.equal(poidsSimilarite(c, { surface: 40 }, 1, 0, regl), 1);
+  assert.equal(poidsSimilarite(c, { surface: 80 }, 1, 0, { exposantSurface: 0 }), 1, "exposant 0 = désactivé");
+});
+
+test("2.3 bonus : même section cadastrale (même commune) et même commune", () => {
+  const c = vente(4000, { inseeCode: "77108", section: "AB" });
+  const regl = { bonusSection: 2, bonusCommune: 1.5 };
+  assert.equal(poidsSimilarite(c, { inseeCode: "77108", section: "AB" }, 1, 0, regl), 3);
+  assert.equal(poidsSimilarite(c, { inseeCode: "77108", section: "ZZ" }, 1, 0, regl), 1.5);
+  assert.equal(poidsSimilarite(c, { inseeCode: "93051", section: "AB" }, 1, 0, regl), 1, "section homonyme d'une autre commune : pas de bonus");
+  assert.equal(poidsSimilarite(c, { inseeCode: "77108", section: null }, 1, 0, regl), 1.5);
 });

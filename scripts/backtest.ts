@@ -2,7 +2,7 @@ import "dotenv/config";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { prisma } from "@/lib/db";
-import { selectComparables } from "@/lib/valuation/comparables";
+import { selectComparables, SELECTION_PAR_DEFAUT, type StrategieSelection } from "@/lib/valuation/comparables";
 import { computeReferencePrice, cibleSimilarite, OPTIONS_PAR_DEFAUT, type FiltreExtremes, type MesureDispersion } from "@/lib/valuation/pricing";
 import { VALUATION_METHODOLOGY } from "@/lib/valuation/valuate";
 import { mesurerParSegment, type Mesures, type ResultatBacktest } from "@/lib/valuation/backtest-metrics";
@@ -15,7 +15,9 @@ import { mesurerParSegment, type Mesures, type ResultatBacktest } from "@/lib/va
 // Usage : npm run backtest -- [--departement 77] [--propertyType APPARTEMENT]
 //   [--limit 500] [--seed estima] [--from 2025-01-01] [--to 2026-01-01] [--baseline]
 //   [--filtre aucun|iqr|p5p95] [--dispersion ecart-type|mad]
-//   [--penalitePiece 0..1] [--exposantTerrain 0..]   (variantes à comparer)
+//   [--penalitePiece 0..1] [--exposantTerrain 0..] [--exposantSurface 0..]
+//   [--bonusSection 1..] [--bonusCommune 1..] [--strategie commune|paliers]
+//   [--cible 15] [--priorite fenetre|rayon] [--paliers 0.3,0.6,1] [--fenetres 12,24]
 //
 // Les ventes DVF ne décrivent ni l'étage, ni l'extérieur, ni l'état : les
 // ajustements (adjustments.ts) valent donc 1 ici ; le backtest mesure la
@@ -40,6 +42,18 @@ function lireArgs() {
       dispersion: (valeur("dispersion") ?? OPTIONS_PAR_DEFAUT.dispersion) as MesureDispersion,
       penalitePiece: Number(valeur("penalitePiece") ?? OPTIONS_PAR_DEFAUT.penalitePiece),
       exposantTerrain: Number(valeur("exposantTerrain") ?? OPTIONS_PAR_DEFAUT.exposantTerrain),
+      exposantSurface: Number(valeur("exposantSurface") ?? OPTIONS_PAR_DEFAUT.exposantSurface),
+      bonusSection: Number(valeur("bonusSection") ?? OPTIONS_PAR_DEFAUT.bonusSection),
+      bonusCommune: Number(valeur("bonusCommune") ?? OPTIONS_PAR_DEFAUT.bonusCommune),
+    },
+    selection: {
+      strategie: (valeur("strategie") ?? SELECTION_PAR_DEFAUT.strategie) as StrategieSelection,
+      paliers: {
+        cible: Number(valeur("cible") ?? SELECTION_PAR_DEFAUT.paliers.cible),
+        priorite: (valeur("priorite") ?? SELECTION_PAR_DEFAUT.paliers.priorite) as "fenetre" | "rayon",
+        paliersKm: valeur("paliers")?.split(",").map(Number) ?? SELECTION_PAR_DEFAUT.paliers.paliersKm,
+        fenetresMois: valeur("fenetres")?.split(",").map(Number) ?? SELECTION_PAR_DEFAUT.paliers.fenetresMois,
+      },
     },
   };
 }
@@ -55,11 +69,12 @@ type Vente = {
   longitude: number;
   rooms: number | null;
   landSurface: number | null;
+  section: string | null;
 };
 
 async function tirerEchantillon(p: ReturnType<typeof lireArgs>): Promise<Vente[]> {
   return prisma.$queryRaw<Vente[]>`
-    SELECT id, "inseeCode", "propertyType"::text AS "propertyType", surface, price, "transactionDate", latitude, longitude, rooms, "landSurface"
+    SELECT id, "inseeCode", "propertyType"::text AS "propertyType", surface, price, "transactionDate", latitude, longitude, rooms, "landSurface", section
     FROM "DvfTransactionCache"
     WHERE (${p.departement}::text IS NULL OR "inseeCode" LIKE ${p.departement} || '%')
       AND (${p.propertyType}::text IS NULL OR "propertyType"::text = ${p.propertyType})
@@ -68,8 +83,10 @@ async function tirerEchantillon(p: ReturnType<typeof lireArgs>): Promise<Vente[]
     LIMIT ${p.limit}`;
 }
 
-async function evaluer(v: Vente, options: ReturnType<typeof lireArgs>["options"]): Promise<ResultatBacktest> {
-  const comparables = await selectComparables({
+type Reglages = Pick<ReturnType<typeof lireArgs>, "options" | "selection">;
+
+async function evaluer(v: Vente, { options, selection }: Reglages): Promise<ResultatBacktest> {
+  const { comparables } = await selectComparables({
     inseeCode: v.inseeCode,
     latitude: v.latitude,
     longitude: v.longitude,
@@ -77,8 +94,8 @@ async function evaluer(v: Vente, options: ReturnType<typeof lireArgs>["options"]
     surface: v.surface,
     referenceDate: v.transactionDate,
     excludeId: v.id,
-  });
-  const ref = computeReferencePrice(comparables, { ...options, cible: cibleSimilarite(v.propertyType, v.rooms, v.landSurface) });
+  }, selection);
+  const ref = computeReferencePrice(comparables, { ...options, cible: cibleSimilarite(v) });
   const prixM2Reel = v.price / v.surface;
   return {
     propertyType: v.propertyType,
@@ -92,14 +109,14 @@ async function evaluer(v: Vente, options: ReturnType<typeof lireArgs>["options"]
 }
 
 // Quelques valorisations en parallèle : assez pour aller vite, peu pour la base.
-async function evaluerTout(ventes: Vente[], options: ReturnType<typeof lireArgs>["options"], parallele = 6): Promise<ResultatBacktest[]> {
+async function evaluerTout(ventes: Vente[], reglages: Reglages, parallele = 6): Promise<ResultatBacktest[]> {
   const resultats: ResultatBacktest[] = new Array(ventes.length);
   let suivant = 0;
   await Promise.all(
     Array.from({ length: parallele }, async () => {
       while (suivant < ventes.length) {
         const i = suivant++;
-        resultats[i] = await evaluer(ventes[i], options);
+        resultats[i] = await evaluer(ventes[i], reglages);
         if ((i + 1) % 100 === 0) process.stderr.write(`  ${i + 1}/${ventes.length}\n`);
       }
     })
@@ -129,8 +146,8 @@ async function main() {
   if (ventes.length === 0) throw new Error("Aucune vente ne correspond à ces paramètres.");
   console.error(`Backtest de ${ventes.length} ventes (${params.from.toISOString().slice(0, 10)} → ${params.to.toISOString().slice(0, 10)})…`);
 
-  console.error(`Variante : ${JSON.stringify(params.options)}`);
-  const mesures = mesurerParSegment(await evaluerTout(ventes, params.options));
+  console.error(`Variante : ${JSON.stringify({ ...params.options, ...params.selection })}`);
+  const mesures = mesurerParSegment(await evaluerTout(ventes, params));
   const segments = [
     ligne("global", mesures.global),
     ...Object.entries(mesures.parType).map(([k, m]) => ligne(`type ${k}`, m)),
