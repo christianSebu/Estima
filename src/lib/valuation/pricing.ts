@@ -26,8 +26,24 @@ export interface OptionsPrix {
   // terrains (petit / grand) est élevé à `exposantTerrain` (0 = désactivé).
   penalitePiece?: number;
   exposantTerrain?: number;
-  cible?: { rooms?: number | null; landSurface?: number | null };
+  // Phase 2.3 — rapport des surfaces élevé à `exposantSurface` (0 = désactivé) ;
+  // poids multiplié par `bonusSection` pour une vente de la même section
+  // cadastrale (micro-quartier) et par `bonusCommune` pour la même commune
+  // (1 = désactivé).
+  exposantSurface?: number;
+  bonusSection?: number;
+  bonusCommune?: number;
+  cible?: CibleSimilarite;
 }
+
+export interface CibleSimilarite {
+  rooms?: number | null;
+  landSurface?: number | null;
+  surface?: number | null;
+  section?: string | null;
+  inseeCode?: string | null;
+}
+type ReglageSimilarite = Pick<OptionsPrix, "exposantSurface" | "bonusSection" | "bonusCommune">;
 // Choix retenus au backtest (docs/backtest.md, phase 1) : pas de filtre des
 // extrêmes (aucun gain d'erreur, couverture en baisse), dispersion robuste,
 // pénalité de 0,3 par pièce d'écart (appartements), terrain non retenu
@@ -37,17 +53,26 @@ export const OPTIONS_PAR_DEFAUT: Required<Omit<OptionsPrix, "cible">> = {
   dispersion: "mad",
   penalitePiece: 0.3,
   exposantTerrain: 0,
+  // Phase 2.3 : surface et commune sans effet mesurable (désactivées) ;
+  // même section cadastrale ×3 (MdAPE −0,2 à −0,3 pt sur trois échantillons).
+  exposantSurface: 0,
+  bonusSection: 3,
+  bonusCommune: 1,
 };
 
 // Critère de similarité par type de bien (phase 1.3) : le nombre de pièces
 // pour un appartement, le terrain pour une maison — le nombre de pièces
 // dégradait l'estimation des maisons au backtest.
-export function cibleSimilarite(
-  propertyType: "APPARTEMENT" | "MAISON",
-  rooms: number | null | undefined,
-  landSurface: number | null | undefined
-): NonNullable<OptionsPrix["cible"]> {
-  return propertyType === "APPARTEMENT" ? { rooms } : { landSurface };
+export function cibleSimilarite(bien: {
+  propertyType: "APPARTEMENT" | "MAISON";
+  rooms?: number | null;
+  landSurface?: number | null;
+  surface: number;
+  section?: string | null;
+  inseeCode: string;
+}): CibleSimilarite {
+  const { propertyType, rooms, landSurface, ...commun } = bien;
+  return propertyType === "APPARTEMENT" ? { rooms, ...commun } : { landSurface, ...commun };
 }
 // En dessous, pas assez de ventes pour juger qu'une vente est extrême : rien
 // n'est retiré. Valeur provisoire (le filtre IQR n'a pas de sens sur 3 points).
@@ -164,10 +189,11 @@ function computeConfidenceScore(comparables: Comparable[], dispersion: MesureDis
 // Poids de similarité d'un comparable au bien estimé (phase 1.3). Une
 // donnée inconnue d'un côté ou de l'autre ne pénalise pas.
 export function poidsSimilarite(
-  c: Pick<Comparable, "rooms" | "landSurface">,
-  cible: OptionsPrix["cible"],
+  c: Pick<Comparable, "rooms" | "landSurface" | "surface" | "section" | "inseeCode">,
+  cible: CibleSimilarite | undefined,
   penalitePiece: number,
-  exposantTerrain: number
+  exposantTerrain: number,
+  { exposantSurface = 0, bonusSection = 1, bonusCommune = 1 }: ReglageSimilarite = {}
 ): number {
   let poids = 1;
   if (penalitePiece < 1 && cible?.rooms && c.rooms) {
@@ -176,18 +202,26 @@ export function poidsSimilarite(
   if (exposantTerrain > 0 && cible?.landSurface && c.landSurface) {
     poids *= (Math.min(c.landSurface, cible.landSurface) / Math.max(c.landSurface, cible.landSurface)) ** exposantTerrain;
   }
+  if (exposantSurface > 0 && cible?.surface && c.surface) {
+    poids *= (Math.min(c.surface, cible.surface) / Math.max(c.surface, cible.surface)) ** exposantSurface;
+  }
+  // Le code de section (ex. « AB ») n'est unique qu'au sein d'une commune.
+  const memeCommune = !!cible?.inseeCode && c.inseeCode === cible.inseeCode;
+  if (memeCommune) poids *= bonusCommune;
+  if (memeCommune && cible?.section && c.section === cible.section) poids *= bonusSection;
   return poids;
 }
 
 export function computeReferencePrice(tous: Comparable[], options: OptionsPrix = {}): ReferencePriceResult {
-  const { filtre, dispersion, penalitePiece, exposantTerrain } = { ...OPTIONS_PAR_DEFAUT, ...options };
+  const reglage = { ...OPTIONS_PAR_DEFAUT, ...options };
+  const { filtre, dispersion, penalitePiece, exposantTerrain } = reglage;
   const { retenus: comparables, ecartes } = ecarterExtremes(tous, filtre);
   const weighted = comparables.map((c) => ({
     value: c.pricePerSqm,
     weight:
       c.recencyWeight *
       proximityWeight(c.distanceKm) *
-      poidsSimilarite(c, options.cible, penalitePiece, exposantTerrain),
+      poidsSimilarite(c, options.cible, penalitePiece, exposantTerrain, reglage),
   }));
 
   const p25 = weightedQuantile(weighted, 0.25);

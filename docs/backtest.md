@@ -145,9 +145,78 @@ Note : l'échantillon diffère légèrement du baseline (les ventes écartées �
 l'import n'y figurent plus) ; l'effet du seul nettoyage, à code égal, est
 MdAPE 13,8 % → 13,1 %.
 
+## Phase 2 — Sélection des comparables (4 décembre 2026)
+
+### Vérifié
+
+- **2.1 Effet frontière : confirmé.** Dès que la commune comptait 5 ventes
+  comparables, aucune recherche par rayon n'était faite : toute la commune
+  comptait (même ses quartiers éloignés) et les voisins immédiats de la
+  commune d'à côté étaient ignorés.
+- **2.2 Fenêtre fixe : confirmé** (toujours 24 mois).
+
+### Nouvelle sélection : paliers
+
+Rayon toutes communes confondues, élargi par paliers (0,3 → 0,6 → 1 → 2 →
+3 → 5 → 8 → 12 → 20 km), fenêtre 12 → 24 → 36 mois, jusqu'à une cible de
+comparables (`choisirParPaliers`, testé : limite de commune, volume faible,
+volume élevé). Rayon et fenêtre retenus sont renvoyés par `selectComparables`
+(exposés par l'API en phase 5). L'ancienne méthode reste disponible
+(`--strategie commune`).
+
+| Réglage (graine `estima`, 2 000 ventes) | MdAPE | Couverture | Corrélation |
+|---|---|---|---|
+| Commune (phase 1) | 13,1 % | 50,6 % | −0,191 |
+| Paliers, fenêtre d'abord, cible 8 | 12,0 % | 47,6 % | −0,129 |
+| Paliers, fenêtre d'abord, cible 15 | 12,5 % | 49,6 % | −0,180 |
+| **Paliers, fenêtre d'abord, cible 20** | **12,3 %** | **50,0 %** | **−0,198** |
+| Paliers, fenêtre d'abord, cible 30 | 12,3 % | 51,1 % | −0,210 |
+| Paliers, rayon d'abord, cible 20 | 12,8 % | 50,3 % | −0,209 |
+
+Élargir la fenêtre avant le rayon est meilleur pour toutes les cibles. La
+cible 20 est retenue : la cible 8 gagne un peu d'erreur mais perd en
+couverture et en discrimination de la confiance. Gain confirmé sur les
+autres échantillons (commune → paliers cible 20) : `graine2` 13,7 → 12,9 %,
+`graine3` 12,9 → 11,9 %. Commencer directement à 24 mois ne gagne que
+0,1 pt : la fenêtre de 12 mois est gardée, comme le prévoit la spec.
+
+### Pondération (2.3)
+
+| Poids | Effet sur MdAPE | Décision |
+|---|---|---|
+| Similarité de surface (exposant 0,5 à 2) | nul (comparables déjà à ±20 %) | non retenu |
+| Bonus même commune (×1,25 à ×2) | nul ou ±0,1 pt | non retenu |
+| **Bonus même section cadastrale ×3** | −0,3 / −0,3 / −0,2 pt sur trois échantillons, couverture stable | **retenu** |
+
+La section du bien estimé est obtenue en production auprès de l'API Carto
+de l'IGN (cadastre, sans clé), avec un délai de 5 s : en cas d'échec,
+l'estimation se fait sans le bonus.
+
+Le filtre des extrêmes (phase 1) a été retesté avec les paliers : −0,2 / +0,1
+pt, couverture −2 à −3 pts. Toujours non retenu.
+
+### Résultat
+
+Réglage par défaut (méthodologie v3), graine `estima` : **MdAPE 12,0 %**
+(13,1 % en phase 1, 13,8 % au baseline), couverture 50,0 %, corrélation
+confiance–erreur −0,169. Graine `graine2` : 12,6 %.
+
+Le backtest final complet (segments, biais) n'a pas pu être relancé : le
+projet Neon d'Estima a atteint son quota mensuel pendant les mesures de cette
+phase (voir plus bas).
+
+### Quota Neon
+
+Les backtests lisent beaucoup de lignes (jusqu'à 36 mois de ventes dans un
+rayon de 2 km, pour chacune des 2 000 ventes, une trentaine de fois dans
+cette phase) : le quota gratuit du projet Neon d'Estima a été dépassé le
+4 décembre 2026. À l'avenir : limiter les comparaisons à 1 000 ventes, ou
+lancer les backtests sur une copie locale de la base.
+
 ## Suivi des phases
 
 | Date | Phase | MdAPE | Biais | Couverture | Note |
 |---|---|---|---|---|---|
 | 03/12/2026 | 0 — baseline | 13,8 % | +0,7 % | 50,2 % | Référence |
 | 03/12/2026 | 1 — données DVF | 13,1 % | +0,6 % | 50,6 % | Nettoyage import, confiance MAD, pièces ; corrélation confiance–erreur −0,191 |
+| 04/12/2026 | 2 — comparables | 12,0 % | — | 50,0 % | Paliers (cible 20, fenêtre d'abord), section cadastrale ×3 ; corrélation −0,169 |

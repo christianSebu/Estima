@@ -1,6 +1,7 @@
 import { gunzipSync } from "node:zlib";
 import { parse } from "csv-parse/sync";
 import { PropertyType } from "@/generated/prisma/client";
+import { sectionDepuisIdu } from "@/lib/geocoding/cadastre";
 
 const GEO_DVF_BASE_URL = "https://files.data.gouv.fr/geo-dvf/latest/csv";
 
@@ -100,12 +101,6 @@ export function sourceSignature(etags: { year: number; etag: string | null }[]):
   return etags.map(({ year, etag }) => `${year}:${etag ?? "absent"}`).join(",");
 }
 
-// Format id_parcelle DGFiP : code commune (5) + code préfixe (3) + section (2) + numéro (4) = 14 caractères.
-function extractSection(idParcelle: string): string | null {
-  if (idParcelle.length !== 14) return null;
-  return idParcelle.slice(8, 10);
-}
-
 // Ne garde que les mutations de type "Vente" ne comportant qu'un seul lot
 // habitation (appartement ou maison) — évite de fausser le prix/m² avec des
 // mutations multi-biens (ex: achat groupé de plusieurs appartements) où
@@ -146,7 +141,7 @@ export function parseDvfTransactions(csv: string): DvfTransaction[] {
 
     transactions.push({
       inseeCode: row.code_commune,
-      section: extractSection(row.id_parcelle),
+      section: sectionDepuisIdu(row.id_parcelle),
       propertyType: maison ? PropertyType.MAISON : PropertyType.APPARTEMENT,
       surface,
       price,
