@@ -4,6 +4,7 @@ import { computeReferencePrice, cibleSimilarite } from "@/lib/valuation/pricing"
 import { computeAdjustmentMultiplier } from "@/lib/valuation/adjustments";
 import { upsertProperty, type PropertyInput } from "@/lib/valuation/property";
 import { sectionCadastrale } from "@/lib/geocoding/cadastre";
+import { reindexer, REINDEXATION_PAR_DEFAUT } from "@/lib/market-index/reindexation";
 
 // Bump si l'algo change de façon significative (traçabilité, spec §3).
 // v2 (phase 1) : données DVF nettoyées (mutations mixtes, planchers),
@@ -22,7 +23,7 @@ export async function createValuation(input: PropertyInput) {
 
   // Comparables et section cadastrale du bien en parallèle (la section ne
   // sert qu'à pondérer, phase 2.3).
-  const [{ comparables }, section] = await Promise.all([
+  const [{ comparables: bruts }, section] = await Promise.all([
     selectComparables({
       inseeCode: property.inseeCode,
       latitude: property.latitude,
@@ -32,6 +33,11 @@ export async function createValuation(input: PropertyInput) {
     }),
     sectionCadastrale(property.latitude, property.longitude),
   ]);
+
+  // Phase 3 : prix des comparables ramenés à aujourd'hui (indices Notaires-INSEE).
+  const { comparables, trace } = REINDEXATION_PAR_DEFAUT
+    ? reindexer(bruts, { inseeCode: property.inseeCode, propertyType: property.propertyType, referenceDate: new Date() })
+    : { comparables: bruts, trace: null };
 
   const { pricePerSqm: referencePricePerSqm, confidenceScore, comparablesUsed } = computeReferencePrice(comparables, {
     // Le terrain du bien n'est pas transmis par l'API : seule la similarité en pièces s'applique.
@@ -68,7 +74,8 @@ export async function createValuation(input: PropertyInput) {
       pricePerSqm: adjustedPricePerSqm,
       confidenceScore,
       comparablesUsed,
-      methodology: VALUATION_METHODOLOGY,
+      // Série et trimestre de réindexation tracés tant que l'API n'a pas de champ dédié (phase 5).
+      methodology: trace ? `${VALUATION_METHODOLOGY}+indice:${trace.serie}@${trace.trimestreReference}` : VALUATION_METHODOLOGY,
     },
   });
 
