@@ -262,6 +262,37 @@ trimestre à l'autre (Seine-et-Marne appartements : 110,6 → 108,3 entre
 2025-T3 et 2025-T4), du bruit que la réindexation peut ajouter aux ventes
 récentes.
 
+## Phase 4 — Ajustements du prix (4 décembre 2026)
+
+Les ventes DVF ne donnent ni l'étage, ni le DPE, ni l'état : **aucun de ces
+ajustements n'est mesurable au backtest**, qui ne les voit pas (ils valent 1
+sur les ventes testées). Règle appliquée : ce qui corrige une erreur
+de logique est actif, ce qui ajoute un coefficient non prouvé est désactivé.
+
+### Vérifié, corrigé (actif, méthodologie v4)
+
+- **Double comptage maisons** (`adjustments.ts`) : extérieur (+5 %) et parking
+  (+3,5 %) s'appliquaient aussi aux maisons, alors que le prix DVF d'une
+  maison inclut déjà jardin et garage. Ils ne s'appliquent plus qu'aux
+  appartements. Le terrain réel du bien n'étant pas transmis par l'API, la
+  similarité de terrain (phase 1.3) n'est pas utilisable ici.
+- **Neuf** : aucun traitement. Les VEFA sont absentes des comparables :
+  prix estimé sur l'ancien sans prime inventée, et confiance × 0,7
+  (`CONFIANCE_NEUF`, valeur provisoire).
+
+### Prêts mais désactivés (`AJUSTEMENTS_PAR_DEFAUT`)
+
+- **DPE** (`COEFFICIENTS_DPE`, provisoire) : écart à la classe D, de +5 % (A)
+  à −7 % (G), ordre de grandeur réduit des études « valeur verte » des
+  Notaires. À calibrer en rapprochant DVF et les DPE de l'ADEME (phase 6).
+- **Rez-de-chaussée** d'appartement : −5 % (provisoire).
+
+### Résultat
+
+Backtest inchangé par construction (ajustements invisibles sur DVF). Effet
+réel : une maison déclarée avec extérieur et parking est estimée ≈ 8,7 %
+plus bas qu'en v3 (le double comptage disparaît).
+
 ## Suivi des phases
 
 | Date | Phase | MdAPE | Biais | Couverture | Note |
@@ -270,3 +301,4 @@ récentes.
 | 03/12/2026 | 1 — données DVF | 13,1 % | +0,6 % | 50,6 % | Nettoyage import, confiance MAD, pièces ; corrélation confiance–erreur −0,191 |
 | 04/12/2026 | 2 — comparables | 12,0 % | — | 50,0 % | Paliers (cible 20, fenêtre d'abord), section cadastrale ×3 ; corrélation −0,169 |
 | 04/12/2026 | 3 — réindexation | à mesurer | — | — | Indices Notaires-INSEE, désactivée par défaut en attendant le backtest |
+| 04/12/2026 | 4 — ajustements | inchangé | — | — | Non mesurable sur DVF ; double comptage maisons retiré, neuf = confiance réduite, DPE et RDC désactivés |

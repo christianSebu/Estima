@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { selectComparables } from "@/lib/valuation/comparables";
 import { computeReferencePrice, cibleSimilarite } from "@/lib/valuation/pricing";
-import { computeAdjustmentMultiplier } from "@/lib/valuation/adjustments";
+import { computeAdjustmentMultiplier, confianceAjustee } from "@/lib/valuation/adjustments";
 import { upsertProperty, type PropertyInput } from "@/lib/valuation/property";
 import { sectionCadastrale } from "@/lib/geocoding/cadastre";
 import { reindexer, REINDEXATION_PAR_DEFAUT } from "@/lib/market-index/reindexation";
@@ -11,7 +11,9 @@ import { reindexer, REINDEXATION_PAR_DEFAUT } from "@/lib/market-index/reindexat
 // confiance robuste (MAD), pondération par nombre de pièces (appartements).
 // v3 (phase 2) : sélection par paliers de rayon et de fenêtre, même section
 // cadastrale surpondérée.
-export const VALUATION_METHODOLOGY = "v3";
+// v4 (phase 4) : extérieur et parking plus appliqués aux maisons, confiance
+// réduite pour un bien neuf (DPE et rez-de-chaussée prêts mais désactivés).
+export const VALUATION_METHODOLOGY = "v4";
 
 export class InsufficientDataError extends Error {}
 
@@ -57,6 +59,8 @@ export async function createValuation(input: PropertyInput) {
   }
 
   const { multiplier } = computeAdjustmentMultiplier({
+    propertyType: property.propertyType,
+    dpeClass: property.dpeClass,
     floor: property.floor,
     hasElevator: property.hasElevator,
     hasOutdoor: property.hasOutdoor,
@@ -72,7 +76,7 @@ export async function createValuation(input: PropertyInput) {
       propertyId: property.id,
       estimatedValue,
       pricePerSqm: adjustedPricePerSqm,
-      confidenceScore,
+      confidenceScore: confianceAjustee(confidenceScore, property.condition),
       comparablesUsed,
       // Série et trimestre de réindexation tracés tant que l'API n'a pas de champ dédié (phase 5).
       methodology: trace ? `${VALUATION_METHODOLOGY}+indice:${trace.serie}@${trace.trimestreReference}` : VALUATION_METHODOLOGY,
