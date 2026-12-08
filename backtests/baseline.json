@@ -1,0 +1,196 @@
+{
+  "date": "2026-12-03T21:44:02.998Z",
+  "commit": "40932dc",
+  "methodologie": "v1",
+  "params": {
+    "departement": null,
+    "propertyType": null,
+    "limit": 2000,
+    "seed": "estima",
+    "from": "2025-01-01",
+    "to": "2026-01-01",
+    "baseline": true
+  },
+  "dureeSecondes": 10,
+  "mesures": {
+    "global": {
+      "echantillon": 2000,
+      "echecs": 0,
+      "tauxEchec": 0,
+      "mdape": 0.13794198460775453,
+      "mape": 135.12291296437053,
+      "biaisMedian": 0.006576018743201366,
+      "couverture": 0.5025
+    },
+    "parType": {
+      "APPARTEMENT": {
+        "echantillon": 1459,
+        "echecs": 0,
+        "tauxEchec": 0,
+        "mdape": 0.13668588713488983,
+        "mape": 185.14557876574358,
+        "biaisMedian": 0.0006738544474392485,
+        "couverture": 0.5037697052775874
+      },
+      "MAISON": {
+        "echantillon": 541,
+        "echecs": 0,
+        "tauxEchec": 0,
+        "mdape": 0.1431687178688268,
+        "mape": 0.2189029750861184,
+        "biaisMedian": 0.02254684026675132,
+        "couverture": 0.49907578558225507
+      }
+    },
+    "parDepartement": {
+      "75": {
+        "echantillon": 520,
+        "echecs": 0,
+        "tauxEchec": 0,
+        "mdape": 0.13662804282599547,
+        "mape": 514.1383039213008,
+        "biaisMedian": -0.0032477858293076373,
+        "couverture": 0.5269230769230769
+      },
+      "77": {
+        "echantillon": 245,
+        "echecs": 0,
+        "tauxEchec": 0,
+        "mdape": 0.12178387650085762,
+        "mape": 0.20900145551442717,
+        "biaisMedian": 0.016129032258064568,
+        "couverture": 0.5428571428571428
+      },
+      "78": {
+        "echantillon": 228,
+        "echecs": 0,
+        "tauxEchec": 0,
+        "mdape": 0.16767471933227526,
+        "mape": 0.23529662423241243,
+        "biaisMedian": 0.013693981648641168,
+        "couverture": 0.42543859649122806
+      },
+      "91": {
+        "echantillon": 177,
+        "echecs": 0,
+        "tauxEchec": 0,
+        "mdape": 0.12309090909090924,
+        "mape": 0.18305867732088227,
+        "biaisMedian": 0.013785003399888694,
+        "couverture": 0.5310734463276836
+      },
+      "92": {
+        "echantillon": 270,
+        "echecs": 0,
+        "tauxEchec": 0,
+        "mdape": 0.13589646234543468,
+        "mape": 7.76859934290163,
+        "biaisMedian": 0.0018032644998370712,
+        "couverture": 0.5
+      },
+      "93": {
+        "echantillon": 186,
+        "echecs": 0,
+        "tauxEchec": 0,
+        "mdape": 0.14308855883559224,
+        "mape": 0.2604363558012371,
+        "biaisMedian": 0.020299789301732672,
+        "couverture": 0.543010752688172
+      },
+      "94": {
+        "echantillon": 216,
+        "echecs": 0,
+        "tauxEchec": 0,
+        "mdape": 0.1308819465385269,
+        "mape": 2.639759800369027,
+        "biaisMedian": -0.018266591673588295,
+        "couverture": 0.5
+      },
+      "95": {
+        "echantillon": 158,
+        "echecs": 0,
+        "tauxEchec": 0,
+        "mdape": 0.1779798611111111,
+        "mape": 0.2563444000658349,
+        "biaisMedian": 0.03826597318592086,
+        "couverture": 0.3987341772151899
+      }
+    },
+    "parVolume": {
+      "15-49": {
+        "echantillon": 336,
+        "echecs": 0,
+        "tauxEchec": 0,
+        "mdape": 0.13884523489029477,
+        "mape": 0.23637957397803527,
+        "biaisMedian": 0.015994340690435795,
+        "couverture": 0.47619047619047616
+      },
+      "5-14": {
+        "echantillon": 177,
+        "echecs": 0,
+        "tauxEchec": 0,
+        "mdape": 0.17191364535360298,
+        "mape": 0.2532668039156128,
+        "biaisMedian": 0,
+        "couverture": 0.4689265536723164
+      },
+      "50+": {
+        "echantillon": 1487,
+        "echecs": 0,
+        "tauxEchec": 0,
+        "mdape": 0.13636363636363635,
+        "mape": 181.65539621223354,
+        "biaisMedian": 0.004938271604938362,
+        "couverture": 0.5124411566913248
+      }
+    },
+    "parConfiance": {
+      "0.0-0.2": {
+        "echantillon": 425,
+        "echecs": 0,
+        "tauxEchec": 0,
+        "mdape": 0.155015197568389,
+        "mape": 617.6108845803737,
+        "biaisMedian": 0.0029278016570112955,
+        "couverture": 0.5435294117647059
+      },
+      "0.2-0.4": {
+        "echantillon": 471,
+        "echecs": 0,
+        "tauxEchec": 0,
+        "mdape": 0.14577416365212714,
+        "mape": 10.568556919826586,
+        "biaisMedian": 0.020289855072463767,
+        "couverture": 0.5222929936305732
+      },
+      "0.4-0.6": {
+        "echantillon": 876,
+        "echecs": 0,
+        "tauxEchec": 0,
+        "mdape": 0.13763542319284616,
+        "mape": 3.132251241759455,
+        "biaisMedian": -0.00648055273081939,
+        "couverture": 0.4771689497716895
+      },
+      "0.6-0.8": {
+        "echantillon": 225,
+        "echecs": 0,
+        "tauxEchec": 0,
+        "mdape": 0.10654562828475868,
+        "mape": 0.1691261954279388,
+        "biaisMedian": 0.013724266999376242,
+        "couverture": 0.4888888888888889
+      },
+      "0.8-1.0": {
+        "echantillon": 3,
+        "echecs": 0,
+        "tauxEchec": 0,
+        "mdape": 0.2648956356736243,
+        "mape": 0.5013970305293304,
+        "biaisMedian": 0.2648956356736243,
+        "couverture": 0
+      }
+    }
+  }
+}
