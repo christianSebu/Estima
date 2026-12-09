@@ -18,7 +18,7 @@ l'appeler.
 1. **Géocodage** de l'adresse (Base Adresse Nationale).
 2. **Ventes comparables** : appartements ou maisons de surface proche (±20 %),
    vendus avant aujourd'hui, cherchés dans un rayon qui s'élargit par paliers
-   (300 m, 600 m, 1 km… jusqu'à 8 km) et sur une fenêtre de 12 à 36 mois, jusqu'à
+   (300 m, 600 m, 1 km… jusqu'à 20 km) et sur une fenêtre de 12 à 36 mois, jusqu'à
    20 ventes. Les ventes sont lues dans les fichiers geo-dvf par commune
    (`files.data.gouv.fr/geo-dvf`), nettoyées (ventes multiples, locaux
    commerciaux, prix symboliques écartés).
@@ -34,6 +34,8 @@ l'appeler.
 chaque vente estimée sans se connaître elle-même) : écart médian de **12,5 %**
 entre l'estimation et le prix réel. Détail et historique des réglages :
 [docs/backtest.md](./docs/backtest.md).
+
+À la campagne, où les ventes sont rares, la précision est nettement plus faible : écart médian d'environ **30 %** mesuré en Lozère.
 
 **Limites** :
 - France seulement, appartements et maisons.

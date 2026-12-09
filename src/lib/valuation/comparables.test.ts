@@ -93,3 +93,8 @@ test("selectComparables lit la source et exclut la vente testée", async () => {
   assert.ok(!s.comparables.some((c) => c.id === "v3"));
   assert.equal(s.rayonKm, 0.3);
 });
+
+test("rayon maximal 20 km : dernier palier atteint en zone rurale (backtest Lozère)", () => {
+  assert.equal(RAYON_MAX_KM, 20);
+  assert.equal(SELECTION_PAR_DEFAUT.paliers.paliersKm.at(-1), 20);
+});

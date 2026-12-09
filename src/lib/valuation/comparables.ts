@@ -15,8 +15,9 @@ const MIN_COMPARABLES = 5;
 // rayon géographique croissant plutôt que par vraie commune limitrophe,
 // en s'appuyant sur les lat/lon déjà en cache DVF.
 // Rayon maximal de recherche : au-delà, trop de fichiers communaux à lire
-// pour tenir le délai des clients (valeur fixée au backtest, docs/backtest.md).
-export const RAYON_MAX_KM = 10;
+// pour tenir le délai des clients. 20 km (backtest du 08/12/2026,
+// docs/backtest.md) : sans effet en Île-de-France, nettement mieux à la campagne.
+export const RAYON_MAX_KM = 20;
 const WIDEN_RADII_KM = [3, 5, 8, 12, 20].filter((r) => r <= RAYON_MAX_KM);
 
 export interface ComparableSelectionInput {

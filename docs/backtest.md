@@ -293,6 +293,40 @@ Backtest inchangé par construction (ajustements invisibles sur DVF). Effet
 réel : une maison déclarée avec extérieur et parking est estimée ≈ 8,7 %
 plus bas qu'en v3 (le double comptage disparaît).
 
+## Sans base de données (08/12/2026)
+
+Les ventes ne sont plus importées dans une base Postgres : elles sont lues à la
+demande dans les fichiers geo-dvf **par commune** de data.gouv (communes
+proches du bien d'après `src/lib/dvf/communes.json`). Le backtest découpe les
+fichiers départementaux par commune dans `.dvf-cache/`, au même format.
+
+**Équivalence avec la base** (graine, 2 000 ventes IDF 2025, réglages v4) :
+
+| Échantillon | Avec la base | Sans base |
+|---|---|---|
+| `estima` | 12,0 % | 12,7 % |
+| `graine2` | 12,6 % | 12,3 % |
+| `graine3` | — | 12,5 % |
+
+Écart moyen +0,2 pt sur les graines communes, dans le bruit : les identifiants
+des ventes ont changé (`id_mutation` au lieu d'un identifiant de base), donc
+les échantillons tirés ne sont plus les mêmes ventes. Les mutations à cheval
+sur deux communes (seule différence de données) ne pèsent que 0,07 % des
+ventes retenues.
+
+**Rayon maximal** (1 000 ventes IDF, 300 ventes Lozère) :
+
+| | 8 km | 20 km |
+|---|---|---|
+| Île-de-France | 12,4 % | 12,4 % (identique) |
+| Lozère | 31,9 %, 2,3 % d'échecs, 37 ventes < 5 comparables | **30,4 %**, 0,3 % d'échecs, 6 ventes < 5 comparables |
+
+Retenu : **20 km** (`RAYON_MAX_KM`), sans effet en ville, nettement mieux à
+la campagne. Au plus 60 communes lues par chargement (`MAX_COMMUNES`).
+
+**Réindexation (phase 3)** : 12,4 % sans, 12,6 % avec (1 000 ventes IDF) —
+reste désactivée (`REINDEXATION_PAR_DEFAUT = false`).
+
 ## Suivi des phases
 
 | Date | Phase | MdAPE | Biais | Couverture | Note |
@@ -300,5 +334,6 @@ plus bas qu'en v3 (le double comptage disparaît).
 | 03/12/2026 | 0 — baseline | 13,8 % | +0,7 % | 50,2 % | Référence |
 | 03/12/2026 | 1 — données DVF | 13,1 % | +0,6 % | 50,6 % | Nettoyage import, confiance MAD, pièces ; corrélation confiance–erreur −0,191 |
 | 04/12/2026 | 2 — comparables | 12,0 % | — | 50,0 % | Paliers (cible 20, fenêtre d'abord), section cadastrale ×3 ; corrélation −0,169 |
-| 04/12/2026 | 3 — réindexation | à mesurer | — | — | Indices Notaires-INSEE, désactivée par défaut en attendant le backtest |
+| 04/12/2026 | 3 — réindexation | 12,6 % (sans : 12,4 %) | — | — | Indices Notaires-INSEE, mesurée le 08/12/2026 : légèrement moins bonne, reste désactivée |
 | 04/12/2026 | 4 — ajustements | inchangé | — | — | Non mesurable sur DVF ; double comptage maisons retiré, neuf = confiance réduite, DPE et RDC désactivés |
+| 08/12/2026 | 5 — sans base | 12,5 % (moy. 3 × 2 000) | −1,0 à +0,8 % | 48,2–49,1 % | Fichiers geo-dvf par commune, rayon max 20 km, méthodologie v5 |
